@@ -2,6 +2,9 @@ import time
 import sys
 import os
 import subprocess
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "common"))
 import sx126x
 
 # Initialize Pi Zero at Address 10, Max Power 22, 915MHz over /dev/ttyAMA0
