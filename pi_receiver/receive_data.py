@@ -1,6 +1,9 @@
 import time
 import sys
 import os
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "common"))
 import sx126x
 
 # Initialize Pi 4B (Address 20, Max Power 22, 915MHz)
