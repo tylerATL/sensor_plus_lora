@@ -108,9 +108,9 @@ def valid_payload(payload):
     return True
 
 
-def send_ack():
+def send_ack(payload):
     """
-    Send ACK packets addressed specifically to the Pi Zero.
+    Send the acknowledged telemetry row back to the Pi Zero.
 
     Multiple short transmissions reduce the chance that an ACK is lost
     due to radio timing or interference.
@@ -124,7 +124,7 @@ def send_ack():
     packet = (
         bytes([target_addr >> 8, target_addr & 0xff, offset_frequency])
         + bytes([node.addr >> 8, node.addr & 0xff, node.offset_freq])
-        + b"ACK"
+        + b"ACK:" + payload.encode("utf-8")
     )
 
     try:
@@ -137,7 +137,7 @@ def send_ack():
             node.send(packet)
             time.sleep(0.15)
 
-        print("ACK sent to Pi Zero.")
+        print(f"ACK sent to Pi Zero for row: {payload}")
 
     except Exception as error:
         print(f"Failed to send ACK: {error}")
@@ -211,7 +211,7 @@ try:
 
                 # ACK valid telemetry and retransmitted duplicates.
                 # This tells the sender it can remove the row from data.csv.
-                send_ack()
+                send_ack(payload)
 
         # Periodically flush cached telemetry instead of writing every row
         # to the SD card immediately.

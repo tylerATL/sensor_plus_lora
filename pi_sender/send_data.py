@@ -20,6 +20,18 @@ def remove_first_line(file_path):
     except Exception as e:
         print(f"Error updating disk file: {e}")
 
+def normalize_received_text(raw_data):
+    """Convert the radio library's byte-string representation to plain text."""
+    if raw_data is None:
+        return ""
+
+    text = str(raw_data).strip()
+    if text.startswith("b'") and text.endswith("'"):
+        return text[2:-1]
+    if text.startswith('b"') and text.endswith('"'):
+        return text[2:-1]
+    return text
+
 def send_and_advance(row_string, file_path):
     """
     Attempts transmission of a single data row up to 3 times.
@@ -62,10 +74,12 @@ def send_and_advance(row_string, file_path):
                 # Trigger library read routine
                 raw_data = node.receive()
                 
-                # Intercept incoming text signatures
-                combined_inspect = (str(raw_data) + " " + str(getattr(node, 'packet_string', ''))).upper()
-                
-                if "ACK" in combined_inspect and clean_row in combined_inspect:
+                # Only delete this row when the receiver echoes it exactly.
+                expected_ack = f"ACK:{clean_row}"
+                received_text = normalize_received_text(raw_data)
+                packet_text = normalize_received_text(getattr(node, 'packet_string', ''))
+
+                if received_text == expected_ack or packet_text == expected_ack:
                     print(f"--> ACK RECEIVED on attempt {attempt}. Row transmitted successfully.")
                     remove_first_line(file_path)
                     time.sleep(1.0)
