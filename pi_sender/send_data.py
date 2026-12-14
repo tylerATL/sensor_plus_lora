@@ -44,7 +44,7 @@ def send_and_advance(row_string, file_path):
 
     # Implement Robust Data Transmission Protocol: 3 Attempts Max
     MAX_ATTEMPTS = 3
-    ACK_TIMEOUT = 2.0  # Seconds to wait for verifying handshake signal
+    ACK_TIMEOUT = 4.0  # Seconds to wait for verifying handshake signal
 
     for attempt in range(1, MAX_ATTEMPTS + 1):
         print(f"Transmission Attempt {attempt}/{MAX_ATTEMPTS} for row: {clean_row}")
@@ -65,7 +65,7 @@ def send_and_advance(row_string, file_path):
                 # Intercept incoming text signatures
                 combined_inspect = (str(raw_data) + " " + str(getattr(node, 'packet_string', ''))).upper()
                 
-                if "ACK" in combined_inspect:
+                if "ACK" in combined_inspect and clean_row in combined_inspect:
                     print(f"--> ACK RECEIVED on attempt {attempt}. Row transmitted successfully.")
                     remove_first_line(file_path)
                     time.sleep(1.0)
