@@ -1,8 +1,8 @@
 import time
 import sys
+from pathlib import Path
 import os
 import subprocess
-from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "common"))
 import sx126x
@@ -104,7 +104,7 @@ def transmit_status_feedback(status_string):
 if __name__ == "__main__":
     print("======================================================")
     print("Starting Dual-Phase Solar Telemetry & Calibration Daemon...")
-    csv_file_path = '/home/growatl/Desktop/soilMoisture/data.csv'
+    csv_file_path = '/home/growatl/Desktop/soilMoisture/pi_sender/data.csv'
 
     if not os.path.exists(csv_file_path):
         print(f"Error: {csv_file_path} file not found.")
