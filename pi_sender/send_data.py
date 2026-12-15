@@ -153,7 +153,8 @@ if __name__ == "__main__":
             print("Uplink handshake failed completely. Aborting remaining TX phase to prevent loop locks...")
             # Break out of Phase 1 early if the base station is totally down. 
             # This preserves the remaining data rows on disk and saves solar battery power.
-            break
+            ### changed from break. the base station might not actually be down...at present it doesn't send a signal to acknowledge a duplicate.
+            continue
 
     # ----------------------------------------------------
     # PHASE 2: EXCLUSIVE COMMAND LISTENING STATE (NEXT 15 MIN)
