@@ -154,7 +154,7 @@ if __name__ == "__main__":
             # Break out of Phase 1 early if the base station is totally down. 
             # This preserves the remaining data rows on disk and saves solar battery power.
             ### changed from break. the base station might not actually be down...at present it doesn't send a signal to acknowledge a duplicate.
-            continue
+            break
 
     # ----------------------------------------------------
     # PHASE 2: EXCLUSIVE COMMAND LISTENING STATE (NEXT 15 MIN)
