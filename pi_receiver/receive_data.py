@@ -6,9 +6,10 @@ Responsibilities:
 - Validate and normalize telemetry text.
 - Append valid data to data.csv.
 - Send ACK back to the Pi Zero after receiving a payload.
-- Prevent duplicate telemetry within a short time window.
+- Prevent duplicate telemetry using the stored dt values.
 """
 
+import csv
 import os
 import sys
 import time
@@ -46,13 +47,6 @@ last_flush_time = time.time()
 DATA_FILE = Path(__file__).resolve().with_name("data.csv")
 ERROR_FILE = Path(__file__).resolve().with_name("receiver_errors.log")
 
-# Dictionary format:
-# { "payload text": unix_timestamp_when_received }
-# This is used to ignore immediate duplicate retransmissions.
-recent_payloads = {}
-DEDUPLICATION_WINDOW = 30  # Seconds
-
-
 def normalize_payload(raw_data):
     """
     Convert the radio library's return value into plain CSV text.
@@ -77,6 +71,23 @@ def normalize_payload(raw_data):
     text = text.replace("\\r", "").replace("\\n", "").strip()
 
     return text
+
+
+def load_seen_timestamps(data_file):
+    """Load timestamps already stored in the receiver CSV for deduplication."""
+    seen_timestamps = set()
+    try:
+        with data_file.open("r", encoding="utf-8", newline="") as csv_file:
+            for row in csv.reader(csv_file):
+                if row and row[0].strip().lower() != "dt":
+                    seen_timestamps.add(row[0].strip())
+    except FileNotFoundError:
+        pass
+
+    return seen_timestamps
+
+
+seen_timestamps = load_seen_timestamps(DATA_FILE)
 
 
 def valid_payload(payload):
@@ -186,31 +197,19 @@ try:
             payload = normalize_payload(raw_data)
 
             if valid_payload(payload):
-                now = time.time()
+                timestamp = payload.split(",", 1)[0].strip()
 
-                # Remove duplicates from the dictionary after the window expires.
-                # A dictionary comprehension creates a new dictionary containing
-                # only entries younger than DEDUPLICATION_WINDOW.
-                recent_payloads = {
-                    row: timestamp
-                    for row, timestamp in recent_payloads.items()
-                    if now - timestamp < DEDUPLICATION_WINDOW
-                }
-
-                if payload not in recent_payloads:
-                    fields = payload.split(",")
-
-                    # Do not cache repeated CSV headers.
-                    if fields[0].strip().lower() != "dt":
-                        memory_cache.append(payload)
-
-                    recent_payloads[payload] = now
+                if timestamp.lower() == "dt":
+                    print("Received telemetry header.")
+                elif timestamp not in seen_timestamps:
+                    memory_cache.append(payload)
+                    seen_timestamps.add(timestamp)
                     print(f"Received telemetry: {payload}")
                 else:
-                    print("Duplicate telemetry packet received.")
+                    print(f"Duplicate telemetry packet received for dt={timestamp}.")
 
-                # ACK valid telemetry and retransmitted duplicates.
-                # This tells the sender it can remove the row from data.csv.
+                # ACK valid telemetry and retransmitted duplicates. The sender
+                # can safely remove a row only after receiving this exact ACK.
                 send_ack(payload)
 
         # Periodically flush cached telemetry instead of writing every row

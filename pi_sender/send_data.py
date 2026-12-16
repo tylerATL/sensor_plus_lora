@@ -3,6 +3,8 @@ import sys
 from pathlib import Path
 import os
 import subprocess
+import stat
+import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "common"))
 import sx126x
@@ -10,15 +12,41 @@ import sx126x
 # Initialize Pi Zero at Address 10, Max Power 22, 915MHz over /dev/ttyAMA0
 node = sx126x.sx126x(serial_num="/dev/ttyAMA0", freq=915, addr=10, power=22, rssi=True, air_speed=2400, relay=False)
 
-def remove_first_line(file_path):
-    """Safely drops the absolute top line from the physical disk file immediately."""
+def replace_queue(file_path, lines):
+    """Atomically replace the sender queue while preserving its file permissions."""
+    file_path = Path(file_path)
+    temp_path = None
     try:
-        with open(file_path, 'r', encoding='utf-8') as f:
-            lines = f.readlines()
-        with open(file_path, 'w', encoding='utf-8') as f:
-            f.writelines(lines[1:])
-    except Exception as e:
-        print(f"Error updating disk file: {e}")
+        file_mode = stat.S_IMODE(file_path.stat().st_mode)
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=file_path.parent, delete=False
+        ) as temp_file:
+            temp_path = temp_file.name
+            temp_file.writelines(lines)
+            temp_file.flush()
+            os.fsync(temp_file.fileno())
+
+        os.chmod(temp_path, file_mode)
+        os.replace(temp_path, file_path)
+    except OSError:
+        if temp_path and os.path.exists(temp_path):
+            os.unlink(temp_path)
+        raise
+
+
+def remove_first_line(file_path):
+    """Remove the head of the sender queue after its ACK is received."""
+    with open(file_path, "r", encoding="utf-8") as queue_file:
+        lines = queue_file.readlines()
+    replace_queue(file_path, lines[1:])
+
+
+def rotate_first_line(file_path):
+    """Move a failed row to the tail so later rows get a transmission attempt."""
+    with open(file_path, "r", encoding="utf-8") as queue_file:
+        lines = queue_file.readlines()
+    if lines:
+        replace_queue(file_path, lines[1:] + lines[:1])
 
 def normalize_received_text(raw_data):
     """Convert the radio library's byte-string representation to plain text."""
@@ -35,7 +63,7 @@ def normalize_received_text(raw_data):
 def send_and_advance(row_string, file_path):
     """
     Attempts transmission of a single data row up to 3 times.
-    Waits 2 seconds per attempt for an 'ACK' validation signature from the Pi 4B.
+    Waits up to 4 seconds per attempt for an 'ACK' signature from the Pi 4B.
     Drops the row on success. Preserves the row on total failure.
     """
     target_addr = 20
@@ -145,16 +173,13 @@ if __name__ == "__main__":
             time.sleep(5)
             continue
 
-        # Target ONLY the absolute top single string line row.
+        # Try the queue head; failed rows are rotated so others get a turn.
         current_row = lines[0]
 
-        # Process the single line row across the 3-attempt interlock protocol
+        # Process the row across the 3-attempt interlock protocol.
         if not send_and_advance(current_row, csv_file_path):
-            print("Uplink handshake failed completely. Aborting remaining TX phase to prevent loop locks...")
-            # Break out of Phase 1 early if the base station is totally down. 
-            # This preserves the remaining data rows on disk and saves solar battery power.
-            ### changed from break. the base station might not actually be down...at present it doesn't send a signal to acknowledge a duplicate.
-            break
+            print("No ACK after 3 attempts. Preserving row and trying the next queued row.")
+            rotate_first_line(csv_file_path)
 
     # ----------------------------------------------------
     # PHASE 2: EXCLUSIVE COMMAND LISTENING STATE (NEXT 15 MIN)
