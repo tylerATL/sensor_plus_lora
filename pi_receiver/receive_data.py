@@ -45,7 +45,7 @@ last_flush_time = time.time()
 
 # Resolve file locations relative to this Python file.
 DATA_FILE = Path(__file__).resolve().with_name("data.csv")
-ERROR_FILE = Path(__file__).resolve().with_name("receiver_errors.log")
+ERROR_FILE = Path(__file__).resolve().with_name("lora_receiver.log")
 
 def normalize_payload(raw_data):
     """

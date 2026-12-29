@@ -1,6 +1,6 @@
 #!/bin/bash
 
-PROJ_DIR="/home/growatl/nm_project"
+PROJ_DIR="/home/growatl/nm_project/pi_receiver"
 VENV="$PROJ_DIR/venv/bin/python"
 LOG_FILE="$PROJ_DIR/boot_debug.log"
 
