@@ -6,6 +6,9 @@ import sys
 import pandas as pd
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
+import matplotlib.dates as mdates
+from matplotlib.widgets import SpanSelector
+from mpl_toolkits.axes_grid1.inset_locator import inset_axes
 
 
 LEGACY_COL_NAMES = [
@@ -17,6 +20,7 @@ LEGACY_COL_NAMES = [
 ]
 
 CHANNEL_COLORS = ["blue", "red", "green", "black"]
+MUTED_ALPHA = 0.14
 
 
 def load_sensor_data(filename):
@@ -70,8 +74,76 @@ def load_sensor_data(filename):
     return df
 
 
-def make_clickable_legend(fig, ax, station_lines, channel_lines):
-    """Allow users to toggle individual channels or an entire station."""
+def refresh_zoom_window(ax, zoom_ax, x_range):
+    """Render visible data from the selected time range in the inset."""
+    zoom_ax.clear()
+    zoom_ax.set_visible(x_range is not None)
+    if x_range is None:
+        return
+
+    low, high = sorted(x_range)
+    values = []
+    for line in ax.lines:
+        if not line.get_visible() or not hasattr(line, "_dashboard_station"):
+            continue
+
+        x_values = mdates.date2num(pd.to_datetime(line.get_xdata()))
+        y_values = line.get_ydata()
+        mask = (x_values >= low) & (x_values <= high)
+        if not mask.any():
+            continue
+
+        selected_x = x_values[mask]
+        selected_y = y_values[mask]
+        zoom_ax.plot(
+            selected_x,
+            selected_y,
+            color=line.get_color(),
+            marker="o",
+            markersize=3,
+            linewidth=1,
+            alpha=line.get_alpha() if line.get_alpha() is not None else 1.0,
+        )
+        values.extend(selected_y)
+
+    zoom_ax.axhspan(70, 100, facecolor="green", alpha=0.15, edgecolor="none", zorder=0)
+    zoom_ax.axhspan(60, 70, facecolor="gold", alpha=0.2, edgecolor="none", zorder=0)
+    zoom_ax.axhspan(0, 60, facecolor="red", alpha=0.15, edgecolor="none", zorder=0)
+    zoom_ax.set_xlim(low, high)
+    if values:
+        padding = max(2, (max(values) - min(values)) * 0.12)
+        zoom_ax.set_ylim(max(0, min(values) - padding), min(100, max(values) + padding))
+    else:
+        zoom_ax.set_ylim(0, 100)
+    zoom_ax.xaxis.set_major_formatter(mdates.DateFormatter("%m-%d %H:%M"))
+    zoom_ax.tick_params(axis="x", labelrotation=30, labelsize=7)
+    zoom_ax.tick_params(axis="y", labelsize=7)
+    zoom_ax.set_title("Selected time range", fontsize=9)
+    zoom_ax.grid(True, alpha=0.3)
+
+
+def update_series_emphasis(fig, station_lines, channel_lines, zoom_ax, ax):
+    """Apply station focus and channel visibility to chart and inset."""
+    selected_station = getattr(fig, "_dashboard_selected_station", None)
+    for proxy, station_name in station_lines:
+        proxy.set_alpha(
+            MUTED_ALPHA if selected_station and station_name != selected_station else 1.0
+        )
+
+    for proxy, line, _ in channel_lines:
+        is_muted = selected_station and line._dashboard_station != selected_station
+        line.set_alpha(MUTED_ALPHA if is_muted else 1.0)
+        proxy.set_alpha(
+            0.2 if not line.get_visible()
+            else MUTED_ALPHA if is_muted
+            else 1.0
+        )
+
+    refresh_zoom_window(ax, zoom_ax, getattr(fig, "_dashboard_zoom_range", None))
+
+
+def make_clickable_legend(fig, ax, station_lines, channel_lines, zoom_ax):
+    """Let users focus stations and toggle individual station channels."""
     if hasattr(fig, "_dashboard_pick_cid"):
         fig.canvas.mpl_disconnect(fig._dashboard_pick_cid)
 
@@ -90,44 +162,66 @@ def make_clickable_legend(fig, ax, station_lines, channel_lines):
         loc="upper right",
     )
 
-    for proxy, station_name in station_lines:
-        proxy.set_picker(True)
-        proxy.set_pickradius(5)
+    station_handles = station_legend.get_lines()
+    channel_handles = channel_legend.get_lines()
+    for handle, (_, station_name) in zip(station_handles, station_lines):
+        handle.set_picker(True)
+        handle.set_pickradius(5)
+        handle._dashboard_station = station_name
 
-    for proxy, line, _ in channel_lines:
-        proxy.set_picker(True)
-        proxy.set_pickradius(5)
-        proxy._dashboard_line = line
+    for handle, (_, line, _) in zip(channel_handles, channel_lines):
+        handle.set_picker(True)
+        handle.set_pickradius(5)
+        handle._dashboard_line = line
 
     def on_pick(event):
-        proxy = event.artist
-        if proxy in [item[0] for item in station_lines]:
-            station_name = next(
-                name for item, name in station_lines if item is proxy
+        handle = event.artist
+        if hasattr(handle, "_dashboard_station"):
+            station_name = handle._dashboard_station
+            selected = getattr(fig, "_dashboard_selected_station", None)
+            fig._dashboard_selected_station = (
+                None if selected == station_name else station_name
             )
-            station_group = getattr(proxy, "_dashboard_station_lines", [])
-            if not station_group:
-                station_group = [
-                    line
-                    for line in ax.lines
-                    if getattr(line, "_dashboard_station", None) == station_name
-                ]
-                proxy._dashboard_station_lines = station_group
+        elif hasattr(handle, "_dashboard_line"):
+            line = handle._dashboard_line
+            line.set_visible(not line.get_visible())
 
-            visible = any(line.get_visible() for line in station_group)
-            for line in station_group:
-                line.set_visible(not visible)
-            proxy.set_alpha(0.2 if visible else 1.0)
-        elif hasattr(proxy, "_dashboard_line"):
-            line = proxy._dashboard_line
-            visible = not line.get_visible()
-            line.set_visible(visible)
-            proxy.set_alpha(1.0 if visible else 0.2)
-
+        update_series_emphasis(fig, station_lines, channel_lines, zoom_ax, ax)
         fig.canvas.draw_idle()
 
     fig._dashboard_pick_cid = fig.canvas.mpl_connect("pick_event", on_pick)
+    update_series_emphasis(fig, station_lines, channel_lines, zoom_ax, ax)
     return station_legend, channel_legend
+
+
+def configure_range_zoom(fig, ax, zoom_ax):
+    """Allow dragging over the chart to select and zoom a time range."""
+    previous_selector = getattr(fig, "_dashboard_span_selector", None)
+    if previous_selector is not None:
+        previous_selector.set_active(False)
+        previous_selector.disconnect_events()
+
+    selected_range = getattr(fig, "_dashboard_zoom_range", None)
+    if selected_range is not None:
+        low, high = sorted(selected_range)
+        ax.axvspan(low, high, color="tab:blue", alpha=0.12, zorder=1)
+
+    def on_select(xmin, xmax):
+        if xmin is None or xmax is None or xmin == xmax:
+            return
+        fig._dashboard_zoom_range = tuple(sorted((xmin, xmax)))
+        refresh_zoom_window(ax, zoom_ax, fig._dashboard_zoom_range)
+        fig.canvas.draw_idle()
+
+    fig._dashboard_span_selector = SpanSelector(
+        ax,
+        on_select,
+        "horizontal",
+        useblit=True,
+        props={"facecolor": "tab:blue", "alpha": 0.2},
+        interactive=True,
+        drag_from_anywhere=True,
+    )
 
 
 def generate_report(fig, ax):
@@ -160,8 +254,15 @@ def generate_report(fig, ax):
         if df_hourly.empty:
             return
 
+        zoom_ax = getattr(fig, "_dashboard_zoom_ax", None)
+        if zoom_ax is None:
+            zoom_ax = inset_axes(
+                ax, width="42%", height="34%", loc="lower right", borderpad=1.2
+            )
+            zoom_ax.set_visible(False)
+            fig._dashboard_zoom_ax = zoom_ax
+
         ax.clear()
-        station_lines = []
         channel_lines = []
 
         stations = sorted(df_hourly["station"].unique())
@@ -200,9 +301,9 @@ def generate_report(fig, ax):
                 channel_lines.append((proxy, line, label))
         
         # Add static horizontal threshold bands (0–100 scale)
-        ax.axhspan(70, 100, color="green", alpha=0.15, edgecolor="none", zorder=0, label="Optimal, Well Watered")
-        ax.axhspan(60, 70, color="gold", alpha=0.2, edgecolor="none", zorder=0, label="Plan Watering")
-        ax.axhspan(0, 60, color="red", alpha=0.15, edgecolor="none", zorder=0, label="Critical, Drydown Exceeded")
+        ax.axhspan(70, 100, facecolor="green", alpha=0.15, edgecolor="none", zorder=0, label="Optimal, Well Watered")
+        ax.axhspan(60, 70, facecolor="gold", alpha=0.2, edgecolor="none", zorder=0, label="Plan Watering")
+        ax.axhspan(0, 60, facecolor="red", alpha=0.15, edgecolor="none", zorder=0, label="Critical, Drydown Exceeded")
 
         ax.set_title("Live Soil Moisture Status")
         ax.set_xlabel("Time")
@@ -210,9 +311,12 @@ def generate_report(fig, ax):
         ax.set_ylim(0, 100)
         plt.setp(ax.get_xticklabels(), rotation=45, ha="right")
         ax.grid(True)
-        make_clickable_legend(fig, ax, station_proxy_lines, channel_lines)
+        configure_range_zoom(fig, ax, zoom_ax)
+        make_clickable_legend(
+            fig, ax, station_proxy_lines, channel_lines, zoom_ax
+        )
         
-        plt.tight_layout()
+        fig.subplots_adjust(left=0.08, right=0.97, bottom=0.2, top=0.92)
         fig.canvas.draw()
         fig.canvas.flush_events()
         
