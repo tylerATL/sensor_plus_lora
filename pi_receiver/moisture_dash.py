@@ -72,6 +72,9 @@ def load_sensor_data(filename):
 
 def make_clickable_legend(fig, ax, station_lines, channel_lines):
     """Allow users to toggle individual channels or an entire station."""
+    if hasattr(fig, "_dashboard_pick_cid"):
+        fig.canvas.mpl_disconnect(fig._dashboard_pick_cid)
+
     station_legend = ax.legend(
         [proxy for proxy, _ in station_lines],
         [name for _, name in station_lines],
@@ -123,11 +126,11 @@ def make_clickable_legend(fig, ax, station_lines, channel_lines):
 
         fig.canvas.draw_idle()
 
-    fig.canvas.mpl_connect("pick_event", on_pick)
+    fig._dashboard_pick_cid = fig.canvas.mpl_connect("pick_event", on_pick)
     return station_legend, channel_legend
 
 
-def generate_report():
+def generate_report(fig, ax):
     """Reads data and displays a live chart on screen."""
     filename = os.getenv("DATA_FILE", "./data.csv")
     
@@ -157,7 +160,7 @@ def generate_report():
         if df_hourly.empty:
             return
 
-        fig, ax = plt.subplots(figsize=(12, 7))
+        ax.clear()
         station_lines = []
         channel_lines = []
 
@@ -196,6 +199,11 @@ def generate_report():
                 )
                 channel_lines.append((proxy, line, label))
         
+        # Add static horizontal threshold bands (0–100 scale)
+        ax.axhspan(70, 100, color="green", alpha=0.15, edgecolor="none", zorder=0, label="Optimal, Well Watered")
+        ax.axhspan(60, 70, color="gold", alpha=0.2, edgecolor="none", zorder=0, label="Plan Watering")
+        ax.axhspan(0, 60, color="red", alpha=0.15, edgecolor="none", zorder=0, label="Critical, Drydown Exceeded")
+
         ax.set_title("Live Soil Moisture Status")
         ax.set_xlabel("Time")
         ax.set_ylabel("Moisture (%)")
@@ -205,24 +213,24 @@ def generate_report():
         make_clickable_legend(fig, ax, station_proxy_lines, channel_lines)
         
         plt.tight_layout()
-        
-        # Pop the window onto your screen
-        # Note: The script will pause here until you close the graph window manually
-        plt.show() 
-        
-        # Close the figure cleanly after the window is shut
-        plt.close(fig)
+        fig.canvas.draw()
+        fig.canvas.flush_events()
         
     except Exception as e:
         print(f"Error: {e}")
 
 if __name__ == "__main__":
     print("Starting live reporting loop (Press Ctrl+C to exit)...")
+    plt.ion()
+    fig, ax = plt.subplots(figsize=(12, 7))
     try:
-        while True:
-            generate_report()
-            # Sleep for 1 minute (60 seconds) after the window is closed
-            time.sleep(60)
+        while plt.fignum_exists(fig.number):
+            generate_report(fig, ax)
+            # Pause for 1 minute (60 seconds) while keeping the plot window responsive
+            plt.pause(60)
     except KeyboardInterrupt:
         print("\nExiting program.")
+    finally:
+        plt.close(fig)
         sys.exit(0)
+
